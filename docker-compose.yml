@@ -1,0 +1,65 @@
+services:
+  cassandra:
+    image: cassandra:4.1
+    container_name: tinny-cassandra
+    ports:
+      - "9042:9042"
+    environment:
+      - CASSANDRA_CLUSTER_NAME=TinnyCluster
+      - CASSANDRA_DC=datacenter1
+      - CASSANDRA_ENDPOINT_SNITCH=GossipingPropertyFileSnitch
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "describe keyspaces"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - tinny-network
+
+  cassandra-init:
+    image: cassandra:4.1
+    container_name: tinny-cassandra-init
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    volumes:
+      - ./init-cassandra.cql:/init-cassandra.cql
+    command: >
+      bash -c "
+        echo 'Waiting for Cassandra to be ready...';
+        sleep 10;
+        cqlsh cassandra -f /init-cassandra.cql;
+        echo 'Schema initialized successfully';
+      "
+    networks:
+      - tinny-network
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tinny-api
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - CASSANDRA_CONTACT_POINTS=cassandra
+      - CASSANDRA_LOCAL_DATACENTER=datacenter1
+      - CASSANDRA_KEYSPACE=tinny
+      - PORT=3000
+    depends_on:
+      cassandra-init:
+        condition: service_completed_successfully
+    networks:
+      - tinny-network
+    restart: unless-stopped
+
+volumes:
+  cassandra_data:
+    driver: local
+
+networks:
+  tinny-network:
+    driver: bridge
